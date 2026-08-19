@@ -5,8 +5,22 @@ from pydantic import BaseModel, Field
 
 class ChatMessage(BaseModel):
     role: str
-    content: str | list[Any]
+    content: Optional[str | list[Any]] = None
     name: Optional[str] = None
+    tool_call_id: Optional[str] = None
+    tool_calls: Optional[list[dict[str, Any]]] = None
+    function_call: Optional[dict[str, Any]] = None
+
+
+class ToolFunction(BaseModel):
+    name: str
+    description: Optional[str] = None
+    parameters: Optional[dict[str, Any]] = None
+
+
+class Tool(BaseModel):
+    type: str = "function"
+    function: ToolFunction
 
 
 class ChatCompletionRequest(BaseModel):
@@ -22,6 +36,8 @@ class ChatCompletionRequest(BaseModel):
     frequency_penalty: Optional[float] = None
     logit_bias: Optional[dict[str, float]] = None
     user: Optional[str] = None
+    tools: Optional[list[Tool]] = None
+    tool_choice: Optional[str | dict[str, Any]] = None
 
 
 class ChatCompletionChoice(BaseModel):

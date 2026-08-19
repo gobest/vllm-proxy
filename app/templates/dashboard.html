@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>vLLM Proxy Dashboard</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #0d1117; color: #c9d1d9; padding: 20px; }
+h1 { color: #58a6ff; margin-bottom: 20px; }
+h2 { color: #8b949e; font-size: 16px; margin: 16px 0 8px; }
+.panel { background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+.panel-header { display: flex; justify-content: space-between; align-items: center; cursor: pointer; }
+.panel-header h3 { color: #58a6ff; font-size: 15px; }
+.panel-body { margin-top: 12px; }
+.collapsed .panel-body { display: none; }
+.btn { background: #21262d; color: #c9d1d9; border: 1px solid #30363d; padding: 6px 14px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+.btn:hover { background: #30363d; }
+.btn-primary { background: #238636; border-color: #2ea043; }
+.btn-primary:hover { background: #2ea043; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { padding: 8px 12px; text-align: left; border-bottom: 1px solid #21262d; }
+th { color: #8b949e; font-weight: 600; }
+tr:hover { background: #1c2128; }
+.toggle { position: relative; display: inline-block; width: 40px; height: 22px; }
+.toggle input { opacity: 0; width: 0; height: 0; }
+.slider { position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0; background: #30363d; border-radius: 22px; transition: .3s; }
+.slider:before { position: absolute; content: ""; height: 16px; width: 16px; left: 3px; bottom: 3px; background: #c9d1d9; border-radius: 50%; transition: .3s; }
+input:checked + .slider { background: #238636; }
+input:checked + .slider:before { transform: translateX(18px); }
+.setting-row { display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid #21262d; }
+.setting-row:last-child { border-bottom: none; }
+.setting-label { color: #c9d1d9; font-size: 14px; }
+.summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
+.summary-card { background: #21262d; border-radius: 6px; padding: 12px; text-align: center; }
+.summary-card .value { font-size: 22px; font-weight: bold; color: #58a6ff; }
+.summary-card .label { font-size: 12px; color: #8b949e; margin-top: 4px; }
+.date-row { display: flex; gap: 10px; align-items: center; margin-bottom: 12px; }
+.date-row input[type="date"] { background: #21262d; color: #c9d1d9; border: 1px solid #30363d; padding: 6px 10px; border-radius: 6px; font-size: 13px; }
+.chart-container { height: 300px; margin: 12px 0; }
+.agent-tree { padding-left: 20px; }
+.agent-node { padding: 4px 0; }
+.agent-node .name { color: #58a6ff; }
+.agent-node .id { color: #8b949e; font-size: 12px; }
+.agent-node .meta { color: #6e7681; font-size: 11px; margin-left: 8px; }
+a { color: #58a6ff; text-decoration: none; }
+a:hover { text-decoration: underline; }
+.charts-row { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 16px; }
+@media (max-width: 900px) { .charts-row { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+
+<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px">
+  <h1 style="margin:0">vLLM Proxy Dashboard</h1>
+  <a href="/dashboard/settings" class="btn">⚙ 记录设置</a>
+</div>
+
+<div class="panel">
+  <div class="panel-header" style="cursor:default">
+    <h3>📅 日期范围</h3>
+  </div>
+  <div class="panel-body">
+    <div class="date-row">
+      <span>起始日期:</span>
+      <input type="date" id="start_date">
+      <span>结束日期:</span>
+      <input type="date" id="end_date">
+      <button class="btn btn-primary" onclick="refreshAll()">查询</button>
+    </div>
+  </div>
+</div>
+
+<div class="panel">
+  <div class="panel-header" onclick="togglePanel(this.parentElement)">
+    <h3>📊 指标统计</h3>
+    <span style="font-size:12px;color:#8b949e">点击展开/收起</span>
+  </div>
+  <div class="panel-body">
+    <div id="summary-grid" class="summary-grid"></div>
+    <div class="charts-row">
+      <div class="chart-container"><canvas id="tokens-chart"></canvas></div>
+      <div class="chart-container"><canvas id="requests-chart"></canvas></div>
+      <div class="chart-container"><canvas id="ttft-chart"></canvas></div>
+    </div>
+    <div id="daily-table"></div>
+  </div>
+</div>
+
+<div class="panel">
+  <div class="panel-header">
+    <h3>📋 会话列表</h3>
+  </div>
+  <div class="panel-body">
+    <table id="sessions-table">
+      <thead>
+        <tr><th>会话</th><th>模型</th><th>轮数</th><th>输入 Token</th><th>输出 Token</th><th>总 Token</th><th>最后活跃</th><th>操作</th></tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+let charts = {};
+
+function togglePanel(el) {
+  if (typeof el === 'string') el = document.getElementById(el);
+  if (el) el.classList.toggle('collapsed');
+}
+
+function destroyChart(key) {
+  if (charts[key]) { charts[key].destroy(); delete charts[key]; }
+}
+
+async function loadDailyStats() {
+  if (charts[key]) { charts[key].destroy(); delete charts[key]; }
+}
+
+async function loadDailyStats() {
+  try {
+  const start = document.getElementById('start_date').value;
+  const end = document.getElementById('end_date').value;
+  if (!start || !end) return;
+  const res = await fetch('/api/stats/daily?start=' + start + '&end=' + end);
+  const data = await res.json();
+
+  const s = data.summary;
+  document.getElementById('summary-grid').innerHTML = `
+    <div class="summary-card"><div class="value">${s.total_session_count}</div><div class="label">总会话</div></div>
+    <div class="summary-card"><div class="value">${s.total_request_count}</div><div class="label">总请求</div></div>
+    <div class="summary-card"><div class="value">${fmtNum(s.total_input_tokens)}</div><div class="label">总输入 Token</div></div>
+    <div class="summary-card"><div class="value">${fmtNum(s.total_output_tokens)}</div><div class="label">总输出 Token</div></div>
+    <div class="summary-card"><div class="value">${fmtNum(s.total_tokens)}</div><div class="label">总 Token</div></div>
+    <div class="summary-card"><div class="value">${s.ttft_avg_ms}ms</div><div class="label">TTFT 均值</div></div>
+    <div class="summary-card"><div class="value">${s.ttft_max_ms}ms</div><div class="label">TTFT 最大</div></div>
+    <div class="summary-card"><div class="value">${s.ttft_min_ms}ms</div><div class="label">TTFT 最小</div></div>
+  `;
+
+  const dates = data.daily.map(d => d.date);
+  const models = new Set();
+  data.daily.forEach(d => Object.keys(d.models).forEach(m => models.add(m)));
+  const modelList = [...models];
+
+  const modelColors = {};
+
+  modelList.forEach((m, i) => {
+    modelColors[m] = ['#58a6ff','#3fb950','#f0883e','#d2a8ff','#f85149','#a5d6ff','#ffa657'][i % 7];
+  });
+
+  const tokenDatasets = modelList.flatMap(m => ([
+    {
+      label: m + ' 输入',
+      data: dates.map(d => {
+        const day = data.daily.find(x => x.date === d);
+        return day?.models[m]?.input_tokens || 0;
+      }),
+      borderColor: modelColors[m],
+      backgroundColor: modelColors[m] + '30',
+      fill: false, tension: 0.3
+    },
+    {
+      label: m + ' 输出',
+      data: dates.map(d => {
+        const day = data.daily.find(x => x.date === d);
+        return day?.models[m]?.output_tokens || 0;
+      }),
+      borderColor: modelColors[m],
+      backgroundColor: modelColors[m] + '30',
+      borderDash: [5, 5],
+      fill: false, tension: 0.3
+    }
+  ]));
+
+  const requestDatasets = modelList.map(m => ({
+    label: m,
+    data: dates.map(d => {
+      const day = data.daily.find(x => x.date === d);
+      return day?.models[m]?.request_count || 0;
+    }),
+    backgroundColor: modelColors[m],
+  }));
+
+  const ttftDatasets = modelList.flatMap(m => [
+    {
+      label: m + ' 均值',
+      data: dates.map(d => {
+        const day = data.daily.find(x => x.date === d);
+        return day?.models[m]?.ttft_avg_ms || 0;
+      }),
+      borderColor: modelColors[m],
+      backgroundColor: modelColors[m] + '30',
+      fill: false, tension: 0.3
+    },
+    {
+      label: m + ' 最大',
+      data: dates.map(d => {
+        const day = data.daily.find(x => x.date === d);
+        return day?.models[m]?.ttft_max_ms || 0;
+      }),
+      borderColor: modelColors[m],
+      backgroundColor: modelColors[m] + '30',
+      borderDash: [5, 5],
+      fill: false, tension: 0.3
+    },
+    {
+      label: m + ' 最小',
+      data: dates.map(d => {
+        const day = data.daily.find(x => x.date === d);
+        return day?.models[m]?.ttft_min_ms || 0;
+      }),
+      borderColor: modelColors[m],
+      backgroundColor: modelColors[m] + '30',
+      borderDash: [2, 2],
+      fill: false, tension: 0.3
+    }
+  ]);
+
+  destroyChart('tokens'); destroyChart('requests'); destroyChart('ttft');
+
+  charts['tokens'] = new Chart(document.getElementById('tokens-chart'), {
+    type: 'line', data: { labels: dates, datasets: tokenDatasets },
+    options: { responsive: true, maintainAspectRatio: false,
+      plugins: { title: { display: true, text: 'Token 消耗趋势', color: '#8b949e' }, legend: { labels: { color: '#8b949e' } } },
+      scales: { x: { ticks: { color: '#8b949e' } }, y: { ticks: { color: '#8b949e' } } }
+    }
+  });
+
+  charts['requests'] = new Chart(document.getElementById('requests-chart'), {
+    type: 'bar', data: { labels: dates, datasets: requestDatasets },
+    options: { responsive: true, maintainAspectRatio: false,
+      plugins: { title: { display: true, text: '请求数量', color: '#8b949e' }, legend: { labels: { color: '#8b949e' } } },
+      scales: { x: { ticks: { color: '#8b949e' }, stacked: true }, y: { ticks: { color: '#8b949e' }, stacked: true } },
+      datasets: { bar: { maxBarThickness: 40, categoryPercentage: 0.6 } }
+    }
+  });
+
+  charts['ttft'] = new Chart(document.getElementById('ttft-chart'), {
+    type: 'line', data: { labels: dates, datasets: ttftDatasets },
+    options: { responsive: true, maintainAspectRatio: false,
+      plugins: { title: { display: true, text: 'TTFT (ms)', color: '#8b949e' }, legend: { labels: { color: '#8b949e' } } },
+      scales: { x: { ticks: { color: '#8b949e' } }, y: { ticks: { color: '#8b949e' } } }
+    }
+  });
+
+  let tableHtml = '<table><thead><tr><th>日期</th><th>模型</th><th>会话</th><th>请求</th><th>输入 Token</th><th>输出 Token</th><th>TTFT 均值</th><th>TTFT 最大</th><th>TTFT 最小</th></tr></thead><tbody>';
+  data.daily.forEach(day => {
+    Object.entries(day.models).forEach(([model, m]) => {
+      tableHtml += `<tr><td>${day.date}</td><td>${model}</td><td>${m.session_count}</td><td>${m.request_count}</td><td>${fmtNum(m.input_tokens)}</td><td>${fmtNum(m.output_tokens)}</td><td>${m.ttft_avg_ms}ms</td><td>${m.ttft_max_ms}ms</td><td>${m.ttft_min_ms}ms</td></tr>`;
+    });
+  });
+  tableHtml += '</tbody></table>';
+  document.getElementById('daily-table').innerHTML = tableHtml;
+  } catch(e) {
+    console.error('loadDailyStats error:', e);
+    document.getElementById('daily-table').innerHTML = '<p style="color:#f85149;padding:8px">加载统计失败: ' + e.message + '</p>';
+  }
+}
+
+async function loadSessions(start, end) {
+  const params = start && end ? '?start=' + start + '&end=' + end : '';
+  const res = await fetch('/api/stats/sessions' + params);
+  const sessions = await res.json();
+  const tbody = document.querySelector('#sessions-table tbody');
+  tbody.innerHTML = '';
+  sessions.forEach(s => {
+    const childrenHtml = s.children && s.children.length > 0
+      ? '<div class="agent-tree">' + renderAgentTree(s.children) + '</div>'
+      : '';
+    tbody.innerHTML += `<tr>
+      <td><a href="/dashboard/${s.id}">${s.display_name}</a>${childrenHtml}</td>
+      <td>${s.model}</td>
+      <td>${s.turn_count}</td>
+      <td>${fmtNum(s.total_input_tokens)}</td>
+      <td>${fmtNum(s.total_output_tokens)}</td>
+      <td>${fmtNum(s.total_tokens)}</td>
+      <td>${s.last_active ? s.last_active.substring(0, 16) : '-'}</td>
+      <td><a href="/dashboard/${s.id}" class="btn">详情</a></td>
+    </tr>`;
+  });
+}
+
+function renderAgentTree(children) {
+  let html = '';
+  children.forEach(c => {
+    const subHtml = c.children && c.children.length > 0 ? renderAgentTree(c.children) : '';
+    html += `<div class="agent-node">
+      ├─ <span class="name">${c.display_name}</span>
+      <span class="meta">${c.model || ''} · ${c.turn_count} turns</span>
+      ${subHtml}
+    </div>`;
+  });
+  return html;
+}
+
+function fmtNum(n) {
+  if (n >= 1000000) return (n / 1000000).toFixed(1) + 'M';
+  if (n >= 1000) return (n / 1000).toFixed(1) + 'K';
+  return String(n);
+}
+
+function localDateStr(d) {
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+function refreshAll() {
+  const start = document.getElementById('start_date').value;
+  const end = document.getElementById('end_date').value;
+  loadDailyStats();
+  loadSessions(start, end);
+}
+
+const today = new Date();
+document.getElementById('start_date').value = localDateStr(new Date(today - 7*86400000));
+document.getElementById('end_date').value = localDateStr(today);
+
+refreshAll();
+</script>
+</body>
+</html>

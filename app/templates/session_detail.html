@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Session Detail - vLLM Proxy</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #0d1117; color: #c9d1d9; padding: 20px; }
+h1 { color: #58a6ff; margin-bottom: 8px; font-size: 20px; }
+h2 { color: #8b949e; font-size: 16px; margin: 16px 0 8px; }
+.panel { background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+.panel-header { display: flex; justify-content: space-between; align-items: center; }
+.panel-header h3 { color: #58a6ff; font-size: 15px; }
+.tabs { display: flex; gap: 4px; margin-bottom: 16px; }
+.tab { background: #21262d; color: #8b949e; border: 1px solid #30363d; padding: 8px 16px; border-radius: 6px 6px 0 0; cursor: pointer; font-size: 13px; border-bottom: none; }
+.tab.active { background: #161b22; color: #58a6ff; border-bottom: 2px solid #58a6ff; }
+.tab-content { display: none; }
+.tab-content.active { display: block; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { padding: 8px 12px; text-align: left; border-bottom: 1px solid #21262d; }
+th { color: #8b949e; font-weight: 600; white-space: nowrap; }
+tr:hover { background: #1c2128; }
+.btn { background: #21262d; color: #c9d1d9; border: 1px solid #30363d; padding: 6px 14px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+.btn:hover { background: #30363d; }
+.btn-primary { background: #238636; border-color: #2ea043; }
+.btn-primary:hover { background: #2ea043; }
+.btn-small { padding: 2px 8px; font-size: 11px; }
+.agent-tree { padding-left: 20px; }
+.agent-node { padding: 4px 0; }
+.agent-node .name { color: #58a6ff; }
+.agent-node .id { color: #8b949e; font-size: 12px; }
+.agent-node .meta { color: #6e7681; font-size: 11px; margin-left: 8px; }
+.agent-node .edit-btn { cursor: pointer; color: #8b949e; font-size: 12px; margin-left: 6px; }
+.agent-node .edit-btn:hover { color: #58a6ff; }
+.agent-node input.edit-input { background: #21262d; color: #c9d1d9; border: 1px solid #58a6ff; padding: 2px 6px; border-radius: 4px; font-size: 12px; width: 120px; }
+.code-block { background: #0d1117; border: 1px solid #30363d; border-radius: 6px; padding: 12px; margin: 8px 0; font-family: 'Consolas', 'Monaco', monospace; font-size: 12px; white-space: pre-wrap; word-break: break-all; max-height: 400px; overflow-y: auto; color: #c9d1d9; }
+.raw-section { margin: 8px 0; }
+.raw-section .raw-header { display: flex; justify-content: space-between; align-items: center; background: #21262d; padding: 6px 12px; border-radius: 6px 6px 0 0; cursor: pointer; }
+.raw-section .raw-body { display: none; }
+.raw-section.open .raw-body { display: block; }
+a { color: #58a6ff; text-decoration: none; }
+a:hover { text-decoration: underline; }
+.chart-container { height: 250px; margin: 12px 0; }
+.charts-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.stats-table-wrap { max-height: 520px; overflow: auto; border: 1px solid #30363d; border-radius: 8px; }
+.stats-table-wrap table { border-radius: 0; }
+.stats-table-wrap thead th { position: sticky; top: 0; background: #21262d; z-index: 1; }
+.stats-table-wrap th, .stats-table-wrap td { white-space: nowrap; }
+.meta-row { color: #8b949e; font-size: 13px; margin-bottom: 12px; }
+.meta-row span { margin-right: 16px; }
+</style>
+</head>
+<body>
+
+<div style="margin-bottom:16px">
+  <a href="/dashboard">&larr; 返回列表</a>
+</div>
+
+<h1>会话详情</h1>
+<div class="meta-row" id="meta-row"></div>
+
+<div class="tabs">
+  <div class="tab active" onclick="switchTab('agent-tree')">Agent 层级</div>
+  <div class="tab" onclick="switchTab('stats')">统计概览</div>
+  <div class="tab" onclick="switchTab('raw')">请求详情</div>
+</div>
+
+<div id="tab-agent-tree" class="tab-content active">
+  <div class="panel">
+    <div class="panel-header"><h3>Agent 层级树</h3></div>
+    <div id="agent-tree-container"></div>
+  </div>
+</div>
+
+<div id="tab-stats" class="tab-content">
+  <div class="panel">
+    <div class="panel-header"><h3>统计概览</h3></div>
+    <div id="stats-table"></div>
+  </div>
+  <div class="charts-row">
+    <div class="chart-container"><canvas id="tokens-chart"></canvas></div>
+    <div class="chart-container"><canvas id="latency-chart"></canvas></div>
+  </div>
+</div>
+
+<div id="tab-raw" class="tab-content">
+  <div class="panel">
+    <div class="panel-header"><h3>请求详情</h3></div>
+    <div id="raw-turns"></div>
+  </div>
+</div>
+
+<script>
+const sessionId = window.location.pathname.split('/').pop();
+let sessionData = null;
+let charts = {};
+
+function switchTab(name) {
+  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+  document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
+  document.querySelector(`.tab[onclick="switchTab('${name}')"]`).classList.add('active');
+  document.getElementById('tab-' + name).classList.add('active');
+  if (name === 'stats') renderStats();
+}
+
+async function loadSession() {
+  const res = await fetch('/api/stats/sessions/' + sessionId);
+  sessionData = await res.json();
+  document.getElementById('meta-row').innerHTML = `
+    <span>会话: <strong>${sessionData.display_name}</strong></span>
+    <span>模型: ${sessionData.model}</span>
+    <span>轮数: ${sessionData.turn_count}</span>
+    <span>创建: ${sessionData.created_at ? sessionData.created_at.substring(0,16) : '-'}</span>
+  `;
+  renderAgentTree();
+  renderRawTurns();
+}
+
+function renderAgentTree() {
+  const container = document.getElementById('agent-tree-container');
+  const root = {
+    id: sessionData.id,
+    display_name: sessionData.display_name,
+    model: sessionData.model,
+    turn_count: sessionData.turn_count,
+    children: sessionData.children || []
+  };
+  container.innerHTML = '<div class="agent-tree">' + renderNode(root, true) + '</div>';
+}
+
+function renderNode(node, isRoot) {
+  const prefix = isRoot ? '📁' : '├─';
+  const editHtml = `<span class="edit-btn" onclick="editAgentName('${node.id}', '${node.display_name}')">✏️</span>`;
+  let html = `<div class="agent-node" id="agent-${node.id}">
+    ${prefix} <span class="name">${node.display_name}</span>${editHtml}
+    <span class="meta">${node.model || ''} · ${node.turn_count} turns</span>
+  </div>`;
+  if (node.children && node.children.length > 0) {
+    html += '<div class="agent-tree">';
+    node.children.forEach(c => { html += renderNode(c, false); });
+    html += '</div>';
+  }
+  return html;
+}
+
+async function editAgentName(id, currentName) {
+  const node = document.getElementById('agent-' + id);
+  const nameEl = node.querySelector('.name');
+  const editEl = node.querySelector('.edit-btn');
+  const current = currentName === id ? '' : currentName;
+
+  const input = document.createElement('input');
+  input.className = 'edit-input';
+  input.value = current;
+  input.placeholder = '输入名称...';
+
+  nameEl.replaceWith(input);
+  editEl.style.display = 'none';
+  input.focus();
+
+  const save = async () => {
+    const name = input.value.trim();
+    await fetch('/api/agents/' + id, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name })
+    });
+    const res = await fetch('/api/agents/' + id);
+    const agent = await res.json();
+    const newName = document.createElement('span');
+    newName.className = 'name';
+    newName.textContent = agent.display_name;
+    input.replaceWith(newName);
+    editEl.style.display = '';
+    if (id === sessionId) {
+      sessionData.display_name = agent.display_name;
+      sessionData.name = agent.name;
+      document.getElementById('meta-row').querySelector('strong').textContent = agent.display_name;
+    }
+  };
+
+  input.addEventListener('blur', save);
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') { input.blur(); } });
+}
+
+function renderStats() {
+  if (!sessionData || !sessionData.turns) return;
+  const turns = sessionData.turns;
+
+  const metrics = [
+    { label: '系统提示词 文本长度', get: t => t.system_prompt.text_length },
+    { label: '系统提示词 Token', get: t => t.system_prompt.estimated_tokens },
+    { label: '工具 数量', get: t => t.tools.count },
+    { label: '工具 文本长度', get: t => t.tools.text_length },
+    { label: '工具 Token', get: t => t.tools.estimated_tokens },
+    { label: '用户输入 Token', get: t => t.user_input.estimated_tokens },
+    { label: '模型输出 Token', get: t => t.model_output.completion_tokens },
+    { label: '输入 Token', get: t => t.total.input_tokens },
+    { label: '输出 Token', get: t => t.total.output_tokens },
+    { label: '总 Token', get: t => t.total.total_tokens },
+    { label: '缓存命中 Token', get: t => t.cache_hit_tokens },
+    { label: 'TTFT (ms)', get: t => t.ttft_ms },
+    { label: '总耗时 (ms)', get: t => t.total_latency_ms },
+    { label: '工具调用 数量', get: t => t.tool_calls.count },
+    { label: '工具调用 文本长度', get: t => t.tool_calls.text_length },
+    { label: '工具调用 Token', get: t => t.tool_calls.estimated_tokens },
+  ];
+
+  let tableHtml = `<div class="stats-table-wrap"><table><thead><tr>
+    <th>Turn</th>
+    ${metrics.map(m => `<th>${m.label}</th>`).join('')}
+  </tr></thead><tbody>
+    ${turns.map(t => `<tr><td>Turn ${t.turn_index}</td>${metrics.map(m => `<td>${m.get(t)}</td>`).join('')}</tr>`).join('')}
+  </tbody></table></div>`;
+  document.getElementById('stats-table').innerHTML = tableHtml;
+
+  const labels = turns.map(t => 'Turn ' + t.turn_index);
+  const inputData = turns.map(t => t.total.input_tokens);
+  const outputData = turns.map(t => t.total.output_tokens);
+  const ttftData = turns.map(t => t.ttft_ms);
+  const latencyData = turns.map(t => t.total_latency_ms);
+
+  Object.values(charts).forEach(c => c.destroy());
+  charts = {};
+
+  charts['tokens'] = new Chart(document.getElementById('tokens-chart'), {
+    type: 'bar', data: { labels, datasets: [
+      { label: 'Input Token', data: inputData, backgroundColor: '#58a6ff' },
+      { label: 'Output Token', data: outputData, backgroundColor: '#3fb950' }
+    ]},
+    options: { responsive: true, maintainAspectRatio: false,
+      plugins: { title: { display: true, text: 'Token 消耗', color: '#8b949e' }, legend: { labels: { color: '#8b949e' } } },
+      scales: { x: { ticks: { color: '#8b949e' } }, y: { ticks: { color: '#8b949e' } } }
+    }
+  });
+
+  charts['latency'] = new Chart(document.getElementById('latency-chart'), {
+    type: 'line', data: { labels, datasets: [
+      { label: 'TTFT (ms)', data: ttftData, borderColor: '#f0883e', fill: false, tension: 0.3 },
+      { label: 'Total (ms)', data: latencyData, borderColor: '#d2a8ff', fill: false, tension: 0.3 }
+    ]},
+    options: { responsive: true, maintainAspectRatio: false,
+      plugins: { title: { display: true, text: '耗时', color: '#8b949e' }, legend: { labels: { color: '#8b949e' } } },
+      scales: { x: { ticks: { color: '#8b949e' } }, y: { ticks: { color: '#8b949e' } } }
+    }
+  });
+}
+
+function renderRawTurns() {
+  if (!sessionData || !sessionData.turns) return;
+  const turns = sessionData.turns;
+  let html = '';
+  turns.forEach(t => {
+    html += `<div class="raw-section" style="margin-bottom:12px">
+      <div class="raw-header" onclick="this.parentElement.classList.toggle('open')">
+        <span>Turn ${t.turn_index} — ${t.timestamp ? t.timestamp.substring(0,19) : '-'} | 状态: ${t.response_status || 0} | 耗时: ${t.total_latency_ms}ms | TTFT: ${t.ttft_ms}ms</span>
+        <span style="font-size:12px;color:#8b949e">点击展开</span>
+      </div>
+      <div class="raw-body">
+        ${t.has_request_headers ? rawSection('请求 Header', 'req-headers-' + t.id) : ''}
+        ${t.has_request_body ? rawSection('请求 Body', 'req-body-' + t.id) : ''}
+        ${t.has_response_headers ? rawSection('响应 Header', 'resp-headers-' + t.id) : ''}
+        ${t.has_response_body ? rawSection('响应 Body', 'resp-body-' + t.id) : ''}
+      </div>
+    </div>`;
+  });
+  document.getElementById('raw-turns').innerHTML = html;
+}
+
+function rawSection(title, id) {
+  return `<div style="margin:8px 0">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+      <span style="font-size:13px;color:#8b949e">📋 ${title}</span>
+      <button class="btn btn-small" onclick="loadRaw(${id.split('-').pop()}, '${id}')">查看</button>
+    </div>
+    <div id="${id}"></div>
+  </div>`;
+}
+
+async function loadRaw(turnId, containerId) {
+  const container = document.getElementById(containerId);
+  if (container.innerHTML) { container.innerHTML = ''; return; }
+  container.innerHTML = '<div style="color:#8b949e;padding:8px">加载中...</div>';
+  const res = await fetch('/api/stats/turns/' + turnId + '/raw');
+  const data = await res.json();
+  let content = '';
+  if (containerId.includes('req-headers')) content = data.request_headers;
+  else if (containerId.includes('req-body')) content = data.request_body;
+  else if (containerId.includes('resp-headers')) content = data.response_headers;
+  else if (containerId.includes('resp-body')) content = data.response_body;
+
+  let formatted = content;
+  try {
+    formatted = JSON.stringify(JSON.parse(content), null, 2);
+  } catch(e) {}
+
+  container.innerHTML = `<div class="code-block">${escapeHtml(formatted)}</div>
+    <button class="btn btn-small" style="margin-top:4px" onclick="copyText('${containerId}')">复制</button>`;
+}
+
+function escapeHtml(text) {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function copyText(containerId) {
+  const text = document.getElementById(containerId).querySelector('.code-block').textContent;
+  navigator.clipboard.writeText(text);
+}
+
+loadSession();
+</script>
+</body>
+</html>

@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>设置 - vLLM Proxy</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #0d1117; color: #c9d1d9; padding: 20px; max-width: 700px; margin: 0 auto; }
+h1 { color: #58a6ff; margin-bottom: 8px; font-size: 20px; }
+.panel { background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 20px; margin: 16px 0; }
+.panel h3 { color: #58a6ff; font-size: 15px; margin-bottom: 16px; }
+.setting-row { display: flex; justify-content: space-between; align-items: center; padding: 12px 0; border-bottom: 1px solid #21262d; }
+.setting-row:last-child { border-bottom: none; }
+.setting-label { color: #c9d1d9; font-size: 14px; }
+.setting-desc { color: #8b949e; font-size: 12px; margin-top: 2px; }
+.toggle { position: relative; display: inline-block; width: 44px; height: 24px; flex-shrink: 0; }
+.toggle input { opacity: 0; width: 0; height: 0; }
+.slider { position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0; background: #30363d; border-radius: 24px; transition: .3s; }
+.slider:before { position: absolute; content: ""; height: 18px; width: 18px; left: 3px; bottom: 3px; background: #c9d1d9; border-radius: 50%; transition: .3s; }
+input:checked + .slider { background: #238636; }
+input:checked + .slider:before { transform: translateX(20px); }
+.btn { background: #21262d; color: #c9d1d9; border: 1px solid #30363d; padding: 8px 18px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+.btn:hover { background: #30363d; }
+.btn-primary { background: #238636; border-color: #2ea043; }
+.btn-primary:hover { background: #2ea043; }
+.btn-row { margin-top: 20px; display: flex; gap: 10px; }
+.toast { position: fixed; top: 20px; right: 20px; background: #238636; color: #fff; padding: 10px 20px; border-radius: 6px; font-size: 14px; opacity: 0; transition: opacity .3s; z-index: 100; }
+.toast.show { opacity: 1; }
+a { color: #58a6ff; text-decoration: none; font-size: 13px; }
+a:hover { text-decoration: underline; }
+</style>
+</head>
+<body>
+
+<div style="margin-bottom:16px">
+  <a href="/dashboard">&larr; 返回 Dashboard</a>
+</div>
+
+<h1>⚙ 记录设置</h1>
+
+<div class="panel">
+  <h3>请求/响应 记录控制</h3>
+  <div class="setting-row">
+    <div>
+      <div class="setting-label">记录请求 Header</div>
+      <div class="setting-desc">是否将请求头信息持久化到数据库</div>
+    </div>
+    <label class="toggle"><input type="checkbox" id="log_request_headers" onchange="markDirty()"><span class="slider"></span></label>
+  </div>
+  <div class="setting-row">
+    <div>
+      <div class="setting-label">记录请求 Body</div>
+      <div class="setting-desc">是否将请求体信息持久化到数据库</div>
+    </div>
+    <label class="toggle"><input type="checkbox" id="log_request_body" onchange="markDirty()"><span class="slider"></span></label>
+  </div>
+  <div class="setting-row">
+    <div>
+      <div class="setting-label">记录响应 Header</div>
+      <div class="setting-desc">是否将上游响应头信息持久化到数据库</div>
+    </div>
+    <label class="toggle"><input type="checkbox" id="log_response_headers" onchange="markDirty()"><span class="slider"></span></label>
+  </div>
+  <div class="setting-row">
+    <div>
+      <div class="setting-label">记录响应 Body</div>
+      <div class="setting-desc">是否将上游响应体信息持久化到数据库</div>
+    </div>
+    <label class="toggle"><input type="checkbox" id="log_response_body" onchange="markDirty()"><span class="slider"></span></label>
+  </div>
+  <div class="btn-row">
+    <button class="btn btn-primary" id="save-btn" disabled onclick="saveAll()">保存设置</button>
+    <button class="btn" onclick="loadSettings()">重置</button>
+  </div>
+</div>
+
+<div id="toast" class="toast">设置已保存</div>
+
+<script>
+let dirty = false;
+
+function markDirty() {
+  dirty = true;
+  document.getElementById('save-btn').disabled = false;
+}
+
+async function loadSettings() {
+  const res = await fetch('/api/settings');
+  const data = await res.json();
+  document.getElementById('log_request_headers').checked = data.log_request_headers === 'true';
+  document.getElementById('log_request_body').checked = data.log_request_body !== 'false';
+  document.getElementById('log_response_headers').checked = data.log_response_headers === 'true';
+  document.getElementById('log_response_body').checked = data.log_response_body !== 'false';
+  dirty = false;
+  document.getElementById('save-btn').disabled = true;
+}
+
+async function saveAll() {
+  const settings = {
+    log_request_headers: document.getElementById('log_request_headers').checked ? 'true' : 'false',
+    log_request_body: document.getElementById('log_request_body').checked ? 'true' : 'false',
+    log_response_headers: document.getElementById('log_response_headers').checked ? 'true' : 'false',
+    log_response_body: document.getElementById('log_response_body').checked ? 'true' : 'false',
+  };
+  await fetch('/api/settings', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(settings)
+  });
+  dirty = false;
+  document.getElementById('save-btn').disabled = true;
+  showToast();
+}
+
+function showToast() {
+  const t = document.getElementById('toast');
+  t.classList.add('show');
+  setTimeout(() => t.classList.remove('show'), 2000);
+}
+
+loadSettings();
+</script>
+</body>
+</html>
